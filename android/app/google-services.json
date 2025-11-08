@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "372869446193",
+    "firebase_url": "https://bantaybaha-a979c-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "bantaybaha-a979c",
+    "storage_bucket": "bantaybaha-a979c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:372869446193:android:fed17d6552b87404fb7310",
+        "android_client_info": {
+          "package_name": "com.example.bantaybaha"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDFYfr7gtCXP3AuhB3dN-RNmebE5IztYP4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
