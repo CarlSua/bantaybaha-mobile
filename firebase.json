@@ -1,0 +1,61 @@
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "bantaybaha-a979c",
+          "appId": "1:372869446193:android:ab25e696aacec77dfb7310",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "bantaybaha-a979c",
+          "configurations": {
+            "android": "1:372869446193:android:ab25e696aacec77dfb7310",
+            "ios": "1:372869446193:ios:0d3ff272287eb31bfb7310",
+            "macos": "1:372869446193:ios:0d3ff272287eb31bfb7310",
+            "web": "1:372869446193:web:85353aefb72045f0fb7310",
+            "windows": "1:372869446193:web:42fc8c540a96cf4bfb7310"
+          }
+        }
+      }
+    }
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
+  "hosting": {
+    "public": "build/web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "Access-Control-Allow-Origin",
+            "value": "*"
+          },
+          {
+            "key": "Access-Control-Allow-Methods",
+            "value": "GET, POST, PUT, DELETE, OPTIONS"
+          },
+          {
+            "key": "Access-Control-Allow-Headers",
+            "value": "Content-Type, Authorization"
+          }
+        ]
+      }
+    ]
+  }
+}
