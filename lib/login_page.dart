@@ -1,9 +1,15 @@
 // ignore_for_file: use_build_context_synchronously
 
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'services/auth_service.dart';
+import 'core/constants/app_constants.dart';
+import 'core/services/auth_service.dart';
+import 'core/utils/text_utils.dart';
 import 'services/user_service.dart';
 
 class LoginPage extends StatelessWidget {
@@ -234,16 +240,28 @@ class _PhoneInputPageState extends State<PhoneInputPage> {
   Future<void> _sendOTP() async {
     if (!_formKey.currentState!.validate()) return;
 
+    FocusScope.of(context).unfocus();
     setState(() => _isLoading = true);
 
     try {
-      await AuthService.sendOTP(_phoneController.text.trim());
+      final rawInput = _phoneController.text.trim();
+      final formattedPhone = TextUtils.formatPhoneNumber(rawInput);
+
+      final message = await AuthService.sendOTP(formattedPhone);
 
       if (mounted) {
+        if (message != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(message),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (context) =>
-                OtpVerificationPage(phoneNumber: _phoneController.text.trim()),
+                OtpVerificationPage(phoneNumber: formattedPhone),
           ),
         );
       }
@@ -271,8 +289,8 @@ class _PhoneInputPageState extends State<PhoneInputPage> {
     // Remove all non-digit characters for validation
     String digitsOnly = value.replaceAll(RegExp(r'[^\d]'), '');
 
-    if (digitsOnly.length < 10) {
-      return 'Please enter a valid phone number';
+    if (digitsOnly.length < 10 || digitsOnly.length > 11) {
+      return 'Enter a valid PH mobile number (10-11 digits)';
     }
 
     return null;
@@ -391,8 +409,17 @@ class _PhoneInputPageState extends State<PhoneInputPage> {
                   child: TextFormField(
                     controller: _phoneController,
                     keyboardType: TextInputType.phone,
+                    textInputAction: TextInputAction.done,
                     style: GoogleFonts.nunito(fontSize: 16),
                     validator: _validatePhoneNumber,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(11),
+                    ],
+                    autofillHints: const [AutofillHints.telephoneNumber],
+                    onFieldSubmitted: (_) {
+                      if (!_isLoading) _sendOTP();
+                    },
                     decoration: InputDecoration(
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 18,
@@ -467,28 +494,47 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
   final TextEditingController _otpController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _isVerifying = false;
+  bool _hasCompletedVerification = false;
+  late final String _displayPhone;
+  StreamSubscription<User?>? _authSubscription;
 
   @override
   void initState() {
     super.initState();
-    // Start listening to resend countdown
-    _startCountdownListener();
+    _displayPhone = TextUtils.formatPhoneNumber(widget.phoneNumber);
+    _authSubscription = AuthService.authStateChanges.listen((user) {
+      if (user != null) {
+        _onVerificationSuccess();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _authSubscription?.cancel();
     _otpController.dispose();
     super.dispose();
   }
 
-  void _startCountdownListener() {
-    // Listen to countdown changes
-    Future.delayed(const Duration(seconds: 1), () {
-      if (mounted) {
-        setState(() {});
-        _startCountdownListener();
+  Future<void> _onVerificationSuccess() async {
+    if (_hasCompletedVerification) return;
+    _hasCompletedVerification = true;
+    _authSubscription?.cancel();
+    _authSubscription = null;
+
+    try {
+      await UserService.saveUserToFirestore(phoneNumber: _displayPhone);
+    } catch (e) {
+      if (kDebugMode) {
+        print('Error saving user data after verification: $e');
       }
-    });
+    }
+
+    if (!mounted) return;
+    Navigator.of(context).pushNamedAndRemoveUntil(
+      AppConstants.routeHome,
+      (route) => false,
+    );
   }
 
   Future<void> _verifyOTP() async {
@@ -509,37 +555,11 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
         _otpController.text.trim(),
       );
 
-      // Handle both real Firebase auth and development mode
-      if (mounted) {
-        if (userCredential != null ||
-            (verificationId.startsWith('dev_') &&
-                _otpController.text.trim().length == 6)) {
-          // In development mode, save the phone number to Firestore directly
-          if (verificationId.startsWith('dev_')) {
-            try {
-              await UserService.saveUserToFirestore(
-                phoneNumber: widget.phoneNumber,
-              );
-              if (kDebugMode) {
-                print(
-                  'Development mode: Saved phone number ${widget.phoneNumber} to Firestore',
-                );
-              }
-            } catch (e) {
-              if (kDebugMode) {
-                print('Development mode: Error saving phone number: $e');
-              }
-            }
-          }
-
-          // Navigate to home page
-          Navigator.of(
-            context,
-          ).pushNamedAndRemoveUntil('/home', (route) => false);
-        } else {
-          throw Exception('Invalid verification code');
-        }
+      if (userCredential == null) {
+        throw Exception('Verification failed. Please try again.');
       }
+
+      await _onVerificationSuccess();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -560,7 +580,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
     if (!AuthService.canResend) return;
 
     try {
-      await AuthService.resendOTP(widget.phoneNumber);
+      await AuthService.resendOTP(_displayPhone);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -660,7 +680,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Enter the 6-digit code sent to\n${widget.phoneNumber}',
+                  'Enter the 6-digit code sent to\n$_displayPhone',
                   style: GoogleFonts.nunito(
                     fontSize: 15,
                     color: Colors.black54,
@@ -746,20 +766,27 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                 const SizedBox(height: 16),
 
                 // Resend OTP button
-                TextButton(
-                  onPressed: AuthService.canResend ? _resendOTP : null,
-                  child: Text(
-                    AuthService.canResend
-                        ? 'Resend OTP'
-                        : 'Resend in ${AuthService.resendCountdown}s',
-                    style: GoogleFonts.nunito(
-                      fontSize: 14,
-                      color: AuthService.canResend
-                          ? const Color(0xFF1976D2)
-                          : Colors.grey,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                ValueListenableBuilder<int>(
+                  valueListenable: AuthService.resendCountdownNotifier,
+                  builder: (context, countdown, _) {
+                    final canResend = countdown <= 0;
+                    return TextButton(
+                      onPressed:
+                          (!canResend || _isVerifying) ? null : _resendOTP,
+                      child: Text(
+                        canResend
+                            ? 'Resend OTP'
+                            : 'Resend in ${countdown}s',
+                        style: GoogleFonts.nunito(
+                          fontSize: 14,
+                          color: canResend
+                              ? const Color(0xFF1976D2)
+                              : Colors.grey,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ],
             ),

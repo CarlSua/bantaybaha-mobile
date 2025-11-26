@@ -10,12 +10,17 @@ import '../utils/text_utils.dart';
 class AuthService {
   static final FirebaseAuth _auth = FirebaseAuth.instance;
   static String? _verificationId;
+  static int? _forceResendToken;
   static Timer? _resendTimer;
   static int _resendCountdown = 0;
 
-  // Development mode flag - set to true to bypass phone verification
-  // WARNING: Ensure this is false in production builds.
-  static const bool _isDevelopmentMode = true;
+  static const bool _devBypassEnabled = false;
+  static bool get _isDevelopmentMode => _devBypassEnabled && kDebugMode;
+  static bool _didConfigureAuthSettings = false;
+
+  static final ValueNotifier<int> resendCountdownNotifier = ValueNotifier<int>(
+    0,
+  );
 
   // Get current user
   static User? get currentUser => _auth.currentUser;
@@ -35,6 +40,42 @@ class AuthService {
   // Check if resend is available
   static bool get canResend => _resendCountdown == 0;
 
+  static Future<void> _configureAuthSettings() async {
+    if (_didConfigureAuthSettings) return;
+    await _auth.setSettings(forceRecaptchaFlow: false);
+    _didConfigureAuthSettings = true;
+  }
+
+  static Future<void> _handleAutoVerification(
+    PhoneAuthCredential credential,
+    Completer<String?> completer,
+  ) async {
+    try {
+      await _auth.signInWithCredential(credential);
+      _clearVerificationSession();
+      _clearResendTimer();
+      if (!completer.isCompleted) {
+        completer.complete('Auto-verified');
+      }
+    } on FirebaseAuthException catch (e) {
+      final message = _getErrorMessage(e.code);
+      if (!completer.isCompleted) {
+        completer.completeError(message);
+      }
+    } catch (_) {
+      if (!completer.isCompleted) {
+        completer.completeError(
+          'Auto verification failed. Please enter the code manually.',
+        );
+      }
+    }
+  }
+
+  static void _clearVerificationSession() {
+    _verificationId = null;
+    _forceResendToken = null;
+  }
+
   /// Send OTP to the provided phone number with comprehensive error handling.
   static Future<String?> sendOTP(String phoneNumber) async {
     try {
@@ -49,6 +90,8 @@ class AuthService {
         return 'OTP sent successfully (Development Mode)';
       }
 
+      await _configureAuthSettings();
+
       // Format phone number (add +63 for Philippines if not present)
       String formattedPhone = TextUtils.formatPhoneNumber(phoneNumber);
 
@@ -60,37 +103,44 @@ class AuthService {
 
       await _auth.verifyPhoneNumber(
         phoneNumber: formattedPhone,
-        verificationCompleted: (PhoneAuthCredential credential) {
-          if (kDebugMode) {
-            print('Auto-verification completed');
-          }
-          completer.complete('Auto-verified');
-        },
+        timeout: const Duration(seconds: AppConstants.otpResendCooldownSeconds),
+        forceResendingToken: _forceResendToken,
+        verificationCompleted: (PhoneAuthCredential credential) =>
+            _handleAutoVerification(credential, completer),
         verificationFailed: (FirebaseAuthException e) {
           if (kDebugMode) {
             print('Verification failed: ${e.message}');
             print('Error code: ${e.code}');
           }
+          _clearVerificationSession();
+          _clearResendTimer();
           String errorMessage = _getErrorMessage(e.code);
-          completer.completeError(errorMessage);
+          if (!completer.isCompleted) {
+            completer.completeError(errorMessage);
+          }
         },
         codeSent: (String verificationId, int? resendToken) {
           if (kDebugMode) {
             print('Code sent successfully. Verification ID: $verificationId');
           }
           _verificationId = verificationId;
+          _forceResendToken = resendToken;
           _startResendCountdown();
-          completer.complete('OTP sent successfully');
+          if (!completer.isCompleted) {
+            completer.complete('OTP sent successfully');
+          }
         },
         codeAutoRetrievalTimeout: (String verificationId) {
           if (kDebugMode) {
             print('Code auto-retrieval timeout: $verificationId');
           }
           _verificationId = verificationId;
-          _startResendCountdown();
-          completer.complete('OTP sent successfully');
+          if (!completer.isCompleted) {
+            completer.complete(
+              'SMS auto-retrieval timed out. Please enter the code manually.',
+            );
+          }
         },
-        timeout: const Duration(seconds: AppConstants.otpResendCooldownSeconds),
       );
 
       return await completer.future;
@@ -116,6 +166,7 @@ class AuthService {
           );
         }
         UserCredential userCredential = await _auth.signInAnonymously();
+        _clearVerificationSession();
         _clearResendTimer();
         return userCredential;
       }
@@ -139,6 +190,7 @@ class AuthService {
         );
       }
 
+      _clearVerificationSession();
       _clearResendTimer();
       return userCredential;
     } catch (e) {
@@ -175,6 +227,7 @@ class AuthService {
   static Future<void> signOut() async {
     try {
       await _auth.signOut();
+      _clearVerificationSession();
       _clearResendTimer();
       if (kDebugMode) {
         print('User signed out successfully');
@@ -191,6 +244,7 @@ class AuthService {
   static Future<void> deleteAccount() async {
     try {
       await currentUser?.delete();
+      _clearVerificationSession();
       _clearResendTimer();
       if (kDebugMode) {
         print('User account deleted successfully');
@@ -238,8 +292,11 @@ class AuthService {
     _clearResendTimer();
     _resendCountdown = AppConstants.otpResendCooldownSeconds;
 
+    resendCountdownNotifier.value = _resendCountdown;
+
     _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       _resendCountdown--;
+      resendCountdownNotifier.value = _resendCountdown;
       if (_resendCountdown <= 0) {
         _clearResendTimer();
       }
@@ -251,11 +308,12 @@ class AuthService {
     _resendTimer?.cancel();
     _resendTimer = null;
     _resendCountdown = 0;
+    resendCountdownNotifier.value = 0;
   }
 
   /// Dispose resources.
   static void dispose() {
     _clearResendTimer();
+    _clearVerificationSession();
   }
 }
-
